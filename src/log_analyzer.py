@@ -30,6 +30,15 @@ def detect_log_format(log_records):
             return "LogSentry Custom"
 
     return "Unknown"
+def get_ssh_attempt_key(log_line):
+    session_match = re.search(r"(\S+\s+sshd\[\d+\])", log_line)
+
+    if session_match is None:
+        return None
+
+    return session_match.group(1), extract_ip_address(log_line)
+
+
 def find_failed_logins(log_records):
     failed_logins = []
 
@@ -46,11 +55,25 @@ def find_failed_logins(log_records):
         ):
             failed_logins.append(line.strip())
 
-    return failed_logins
+    # sshd can log one attempt twice: a PAM "authentication failure" line
+    # and a "Failed password" line. Keep only the latter in that case.
+    password_failures = {
+        get_ssh_attempt_key(record)
+        for record in failed_logins
+        if "failed password" in record.lower()
+    }
+    password_failures.discard(None)
+
+    return [
+        record
+        for record in failed_logins
+        if "authentication failure" not in record.lower()
+        or get_ssh_attempt_key(record) not in password_failures
+    ]
 
 
 def extract_ip_address(log_line):
-    ip_pattern = r"(?:ip=|from\s+)(\d{1,3}(?:\.\d{1,3}){3})"
+    ip_pattern = r"(?:ip=|rhost=|from\s+)(\d{1,3}(?:\.\d{1,3}){3})"
 
     match = re.search(
         ip_pattern,
